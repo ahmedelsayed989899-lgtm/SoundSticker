@@ -3,7 +3,8 @@ name: Build SoundSticker APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,16 +12,18 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -29,28 +32,95 @@ jobs:
           java-version: 21
 
       - name: Install dependencies
-        run: npm install
+        run: |
+          npm install
+          npm install --no-save typescript
 
       - name: Run tests
         run: npm test
 
-      - name: Build web app
+      - name: Build web application
         run: npm run build
 
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Sync Android
+      - name: Configure Android project
+        run: |
+          chmod +x scripts/post-add-android.sh
+          bash scripts/post-add-android.sh
+
+      - name: Sync Capacitor
         run: npx cap sync android
 
-      - name: Build APK
+      - name: Fix FileProvider manifest conflict
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          manifest = Path(
+              "android/app/src/main/AndroidManifest.xml"
+          )
+
+          content = manifest.read_text()
+
+          if "xmlns:tools=" not in content:
+              content = re.sub(
+                  r"<manifest\b",
+                  '<manifest xmlns:tools="http://schemas.android.com/tools"',
+                  content,
+                  count=1
+              )
+
+          pattern = re.compile(
+              r'(<meta-data\b'
+              r'(?=[^>]*android:name=["\']'
+              r'android\.support\.FILE_PROVIDER_PATHS["\'])'
+              r'[^>]*)(/?>)'
+          )
+
+          def patch(match):
+              tag = match.group(1)
+              ending = match.group(2)
+
+              if "tools:replace=" not in tag:
+                  tag += ' tools:replace="android:resource"'
+
+              return tag + ending
+
+          content, count = pattern.subn(patch, content)
+
+          if count == 0:
+              raise SystemExit(
+                  "ERROR: FileProvider metadata not found."
+              )
+
+          manifest.write_text(content)
+          print("FileProvider manifest patch applied.")
+
+          PY
+
+      - name: Build Debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: SoundSticker-debug-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Manifest diagnostic report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundSticker-build-diagnostics
+          path: |
+            android/app/build/outputs/logs/manifest-merger-debug-report.txt
+            android/app/build/intermediates/merged_manifests/debug/
+          if-no-files-found: warn
