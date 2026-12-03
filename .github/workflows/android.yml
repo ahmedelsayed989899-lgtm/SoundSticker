@@ -23,7 +23,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-        
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -46,23 +46,26 @@ jobs:
 
       - name: Configure Android project
         run: |
-          chmod +x scripts/post-add-android.sh
-          bash scripts/post-add-android.sh
+          if [ -f scripts/post-add-android.sh ]; then
+            chmod +x scripts/post-add-android.sh
+            bash scripts/post-add-android.sh
+          fi
 
       - name: Sync Capacitor
         run: npx cap sync android
 
-      - name: Fix FileProvider manifest conflict
+      - name: Fix Android Manifest conflicts
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          manifest = Path(
-              "android/app/src/main/AndroidManifest.xml"
-          )
+          path = Path("android/app/src/main/AndroidManifest.xml")
 
-          content = manifest.read_text()
+          if not path.exists():
+              raise SystemExit("AndroidManifest.xml not found")
+
+          content = path.read_text()
 
           if "xmlns:tools=" not in content:
               content = re.sub(
@@ -72,32 +75,69 @@ jobs:
                   count=1
               )
 
-          pattern = re.compile(
-              r'(<meta-data\b'
+          provider_pattern = re.compile(
+              r'<provider\b'
               r'(?=[^>]*android:name=["\']'
-              r'android\.support\.FILE_PROVIDER_PATHS["\'])'
-              r'[^>]*)(/?>)'
+              r'androidx\.core\.content\.FileProvider["\'])'
+              r'[^>]*>'
           )
 
-          def patch(match):
-              tag = match.group(1)
-              ending = match.group(2)
+          def patch_provider(match):
+              tag = match.group(0)
 
               if "tools:replace=" not in tag:
-                  tag += ' tools:replace="android:resource"'
+                  tag = tag[:-1] + \
+                      ' tools:replace="android:authorities">'
+              elif "android:authorities" not in tag:
+                  tag = tag.replace(
+                      'tools:replace="',
+                      'tools:replace="android:authorities,',
+                      1
+                  )
 
-              return tag + ending
+              return tag
 
-          content, count = pattern.subn(patch, content)
+          content, provider_count = provider_pattern.subn(
+              patch_provider, content, count=1
+          )
 
-          if count == 0:
-              raise SystemExit(
-                  "ERROR: FileProvider metadata not found."
-              )
+          metadata_pattern = re.compile(
+              r'<meta-data\b'
+              r'(?=[^>]*android:name=["\']'
+              r'android\.support\.FILE_PROVIDER_PATHS["\'])'
+              r'[^>]*>'
+          )
 
-          manifest.write_text(content)
-          print("FileProvider manifest patch applied.")
+          def patch_metadata(match):
+              tag = match.group(0)
 
+              if "tools:replace=" not in tag:
+                  tag = tag[:-1] + \
+                      ' tools:replace="android:resource">'
+              elif "android:resource" not in tag:
+                  tag = tag.replace(
+                      'tools:replace="',
+                      'tools:replace="android:resource,',
+                      1
+                  )
+
+              return tag
+
+          content, metadata_count = metadata_pattern.subn(
+              patch_metadata, content, count=1
+          )
+
+          if provider_count == 0:
+              print("Warning: FileProvider not found in app manifest.")
+
+          if metadata_count == 0:
+              print("Warning: FileProvider metadata not found in app manifest.")
+
+          path.write_text(content)
+
+          print("Manifest patch completed.")
+          print("Provider entries patched:", provider_count)
+          print("Metadata entries patched:", metadata_count)
           PY
 
       - name: Build Debug APK
@@ -114,12 +154,12 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Upload Manifest diagnostic report
+      - name: Upload build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: SoundSticker-build-diagnostics
           path: |
-            android/app/build/outputs/logs/manifest-merger-debug-report.txt
-            android/app/build/intermediates/merged_manifests/debug/
+            android/app/build/outputs/logs/
+            android/app/build/intermediates/merged_manifests/
           if-no-files-found: warn
