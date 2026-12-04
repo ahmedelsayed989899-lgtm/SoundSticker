@@ -2,6 +2,24 @@
 
 Android app (Capacitor 8 + Kotlin/Media3) that trims a video, preserves its original audio, and exports a square H.264 + AAC MP4 source file. Arabic (default, RTL) and English. The exported MP4 is **not** claimed to be a WhatsApp audio sticker; WhatsApp compatibility and its private audio-sticker format remain unverified.
 
+## App icon
+
+SoundSticker uses the approved simplified dark icon with a video/play symbol, audio waves, and a WhatsApp accent. Android launcher assets are stored in `assets/android-icons/` and installed after `npx cap add android` by `scripts/install-android-icons.sh`.
+
+## Update 0.1.2 — pack multi-share
+
+- Pack details now provide a single Android share action for all MP4 clips in that pack.
+- The native bridge shares the videos together with read permissions, preserving their AAC audio.
+- The UI explicitly describes this as sharing videos with audio, not importing a sound-sticker pack into WhatsApp.
+
+## Update 0.1.1 — original video retention
+
+- The editor exports a square H.264 + AAC MP4, retaining the selected video's original audio unless the user mutes it.
+- Saving a sticker now also copies the complete imported source video into the app's private `sources` folder. The original file is kept separately from the trimmed export, with its file extension preserved.
+- The sticker library can preview the trimmed result and play the original source video independently.
+- Deleting a sticker also deletes its retained original source and thumbnail.
+- This is still an audio-bearing MP4 source file, not a verified WhatsApp-native sound sticker. The WhatsApp handoff status remains unconfirmed.
+
 ## State
 Source foundation only; Android compilation and device behavior are not yet verified:
 splash, home, import, editor (trim handles, volume, mute, live waveform), real processing with real progress and cancel, preview, saved stickers, local packs, WhatsApp detection/handoff, settings, **sample inspector**.

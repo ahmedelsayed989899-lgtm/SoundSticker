@@ -22,19 +22,27 @@ export const sticker = (id) => db.stickers.find((s) => s.id === id);
 export async function addSticker({ name, result, project }) {
   const id = uid();
   const { path } = await N.persistFile({ path: result.path, folder: 'stickers', name: `${id}.mp4` });
+  // Keep the full imported source independently from the trimmed/exported sticker.
+  // This preserves the original video and its original audio for future edits.
+  const sourceExt = project.path?.includes('.') ? project.path.split('.').pop().replace(/[^a-z0-9]/gi, '').toLowerCase() : 'mp4';
+  const sourcePath = project.path
+    ? (await N.persistFile({ path: project.path, folder: 'sources', name: `${id}_original.${sourceExt || 'mp4'}` })).path
+    : '';
   const thumb = result.thumb ? (await N.persistFile({ path: result.thumb, folder: 'thumbnails', name: `${id}.jpg` })).path : '';
   const rec = {
-    id, name, path, thumb, createdAt: Date.now(), durationMs: result.durationMs, sizeBytes: result.sizeBytes,
+    id, name, path, sourcePath, thumb, createdAt: Date.now(), durationMs: result.durationMs, sizeBytes: result.sizeBytes,
     kind: result.kind, engineId: result.engineId, verifiedByWhatsApp: false, packIds: [], exportStatus: 'local',
-    source: { durationMs: project.durationMs, width: project.width, height: project.height, startMs: project.startMs, endMs: project.endMs },
-    audio: { present: result.kind === 'sound-sticker-source', volume: project.volume, muted: project.muted }
+    source: { durationMs: project.durationMs, width: project.width, height: project.height, sizeBytes: project.sizeBytes, hasAudio: !!project.hasAudio, startMs: project.startMs, endMs: project.endMs },
+    audio: { present: result.kind === 'sound-sticker-source', originalPreserved: !!sourcePath && !!project.hasAudio, volume: project.volume, muted: project.muted }
   };
   db.stickers.push(rec); await save(); return rec;
 }
 export async function updateSticker(id, patch) { Object.assign(sticker(id), patch); await save(); }
 export async function removeSticker(id) {
   const s = sticker(id); if (!s) return;
-  await N.deleteFile({ path: s.path }); if (s.thumb) await N.deleteFile({ path: s.thumb });
+  await N.deleteFile({ path: s.path });
+  if (s.sourcePath) await N.deleteFile({ path: s.sourcePath });
+  if (s.thumb) await N.deleteFile({ path: s.thumb });
   db.stickers = db.stickers.filter((x) => x.id !== id);
   db.packs.forEach((p) => { p.stickerIds = p.stickerIds.filter((x) => x !== id); });
   await save();

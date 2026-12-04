@@ -16,3 +16,13 @@ export async function handoff(stickerPath, name, pkg) {
   return { handedOff: true, confirmed: false, package: target };
 }
 export const shareAsVideo = (path, pkg) => N.shareFile({ path, package: pkg });
+
+/** Shares a local pack's MP4 files to WhatsApp together. This sends media with audio;
+ * it does not claim to import the files into WhatsApp's sticker tray.
+ */
+export async function sharePack(paths, pkg) {
+  if (!Array.isArray(paths) || !paths.length) throw new Error('الحزمة لا تحتوي على مقاطع.');
+  const installed = await status();
+  if (!installed.length) { const e = new Error('not installed'); e.code = 'NOT_INSTALLED'; throw e; }
+  return N.shareFiles({ paths, package: pkg ?? installed[0].package });
+}

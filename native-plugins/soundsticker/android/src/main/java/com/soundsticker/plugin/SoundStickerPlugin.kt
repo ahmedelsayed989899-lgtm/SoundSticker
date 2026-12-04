@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.media3.common.Effect
@@ -50,7 +51,7 @@ import java.io.RandomAccessFile
  * Native media engine for SoundSticker.
  * Import: pickVideo, inspectSample.  Media: probe, exportSticker, cancelExport.
  * Storage: persistFile, deleteFile, clearTemp, storageInfo, saveToGallery.
- * WhatsApp: getWhatsAppStatus, openWhatsApp, shareFile.
+ * WhatsApp: getWhatsAppStatus, openWhatsApp, shareFile, shareFiles.
  * Error codes: CANCELLED, UNSUPPORTED, NO_SPACE, ENCODE_FAILED, IO_FAILED, PERMISSION_DENIED, NOT_INSTALLED.
  */
 @CapacitorPlugin(
@@ -66,7 +67,7 @@ class SoundStickerPlugin : Plugin() {
     private var activeOutput: File? = null
 
     private fun safeChild(folder: String, name: String): File {
-        require(folder in setOf("temp", "exports", "stickers", "thumbnails")) { "Invalid storage folder" }
+        require(folder in setOf("temp", "exports", "stickers", "thumbnails", "sources")) { "Invalid storage folder" }
         val base = dir(folder)
         val target = File(base, name).canonicalFile
         val basePath = base.canonicalPath + File.separator
@@ -105,7 +106,9 @@ class SoundStickerPlugin : Plugin() {
     private class NoSpaceException : Exception("Not enough storage")
 
     private fun copyToTemp(uri: Uri, prefix: String): File {
-        val out = File(dir("temp"), "${prefix}_${System.currentTimeMillis()}")
+        val mime = context.contentResolver.getType(uri)
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "mp4"
+        val out = File(dir("temp"), "${prefix}_${System.currentTimeMillis()}.$ext")
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         if (size > 0 && out.parentFile!!.usableSpace < size * 2) throw NoSpaceException()
         context.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
@@ -275,7 +278,7 @@ class SoundStickerPlugin : Plugin() {
     fun storageInfo(call: PluginCall) {
         fun sz(n: String) = dir(n).walkTopDown().filter { it.isFile }.sumOf { it.length() }
         call.resolve(JSObject().put("stickers", sz("stickers")).put("temp", sz("temp") + sz("exports"))
-            .put("thumbnails", sz("thumbnails")).put("freeBytes", root.usableSpace))
+            .put("thumbnails", sz("thumbnails")).put("sources", sz("sources")).put("freeBytes", root.usableSpace))
     }
 
     @PluginMethod
@@ -346,6 +349,39 @@ class SoundStickerPlugin : Plugin() {
             context.startActivity(if (call.getString("package") != null) s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else c)
             call.resolve()
         } catch (e: Exception) { call.reject(e.message, "IO_FAILED") }
+    }
+
+    /** Shares every MP4 in a local pack to WhatsApp in one Android share action.
+     * This preserves each video's AAC audio, but WhatsApp may treat the items as videos;
+     * it is deliberately not reported as an imported sticker-pack operation.
+     */
+    @PluginMethod
+    fun shareFiles(call: PluginCall) {
+        val paths = call.getArray("paths") ?: return call.reject("paths required")
+        if (paths.length() == 0) return call.reject("No files to share", "IO_FAILED")
+        val uris = ArrayList<Uri>()
+        try {
+            for (index in 0 until paths.length()) {
+                val path = paths.getString(index) ?: continue
+                val file = File(path)
+                if (!file.isFile) continue
+                uris.add(FileProvider.getUriForFile(context, context.packageName + ".soundsticker.fileprovider", file))
+            }
+            if (uris.isEmpty()) return call.reject("No readable video files", "IO_FAILED")
+            val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "video/mp4"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                call.getString("package")?.let { setPackage(it) }
+                clipData = android.content.ClipData.newUri(context.contentResolver, "SoundSticker pack", uris.first()).also { clip ->
+                    uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
+                }
+            }
+            context.startActivity(if (call.getString("package") != null) share else Intent.createChooser(share, "SoundSticker").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            call.resolve(JSObject().put("sharedCount", uris.size).put("confirmedAsStickerPack", false))
+        } catch (e: Exception) {
+            call.reject(e.message, "IO_FAILED")
+        }
     }
 
     // ------------------------------------------------------------ sample inspector (for the real audio-sticker sample)
